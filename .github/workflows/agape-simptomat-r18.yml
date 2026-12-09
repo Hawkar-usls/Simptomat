@@ -1,0 +1,47 @@
+name: AGAPE Simptomat R1.8 adaptive care reflex
+on:
+  push:
+    branches: [main]
+    paths: ['tools/agape_simptomat_r18.py','.github/workflows/agape-simptomat-r18.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  paired-exam:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch exact original model sources
+        run: |
+          python3 - <<'PY'
+          import urllib.request,hashlib,pathlib
+          for repo,ref,path,name,expected in (
+            ("Simptomat","5c1daed7f728d671ed2139b3448bd612ea0a4f58","tools/temporal_recurrence_r4_train.py","simptomat_r4.py","13464c86893f8569b20dd83b0ce5216aa3ebc6ba"),
+            ("Janus-AGAPE","742ac4e1c415ff6c616fdba026b7e14e3c307db70fc30242c62c1d58af9ad472","agape_r1.py","agape_r1.py",None)):
+              if expected:
+                  b=urllib.request.urlopen(f"https://raw.githubusercontent.com/Hawkar-usls/{repo}/{ref}/{path}",timeout=30).read()
+                  assert hashlib.sha1(b"blob "+str(len(b)).encode()+b"\0"+b).hexdigest()==expected
+              else:
+                  import json,base64
+                  req=urllib.request.Request(f"https://api.github.com/repos/Hawkar-usls/{repo}/contents/{path}?ref={ref}",headers={"User-Agent":"JANUS-R18","Accept":"application/vnd.github+json"})
+                  j=json.load(urllib.request.urlopen(req,timeout=30));b=base64.b64decode(j["content"])
+                  assert hashlib.sha256(b"blob "+str(len(b)).encode()+b"\0"+b).hexdigest()==j["sha"]
+              p=pathlib.Path("native")/name;p.parent.mkdir(exist_ok=True);p.write_bytes(b)
+          PY
+      - name: Receive actual AGAPE trained weights directly
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 48404400395 --repo Hawkar-usls/Janus-AGAPE --name tether-r16-evidence --dir parent
+      - name: Train original Simptomat and compare paired models
+        run: python3 tools/agape_simptomat_r18.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: agape-simptomat-r18-evidence
+          path: r18-evidence/
+          retention-days: 14
+          if-no-files-found: error
