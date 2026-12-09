@@ -27,8 +27,8 @@ jobs:
               p=pathlib.Path(dest);p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(b)
           for path in (".janus/AGAPE_SIMPTOMAT_WEIGHT_PAIR.json","tools/agape_simptomat_weight_cache.py","tools/agape_simptomat_r19.py","tools/agape_simptomat_r20.py"):
               fetch(os.environ["GITHUB_REPOSITORY"],os.environ["GITHUB_SHA"],path,path,True)
-          fetch("Hawkar-usls/Janus-AGAPE","742ac4e1c415ff6c616fdba026b7e14e3c307db70fc30242c62c1d58af9ad472","agape_r1.py","native/agape_r1.py")
-          fetch("Hawkar-usls/Simptomat","5c1daed7f728d671ed2139b3448bd612ea0a4f58","tools/temporal_recurrence_r4_train.py","native/simptomat_r4.py")
+          fetch("Hawkar-usls/Janus-AGAPE","742ac4e1c415ff6c616fdba026b7e14e3c307db70fc30242c62c1d58af9ad472","agape_r1.py","native/agape_r1.py",True)
+          fetch("Hawkar-usls/Simptomat","5c1daed7f728d671ed2139b3448bd612ea0a4f58","tools/temporal_recurrence_r4_train.py","native/simptomat_r4.py",True)
           PY
       - uses: actions/cache/restore@v4
         id: cache
