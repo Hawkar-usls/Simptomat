@@ -1,0 +1,10 @@
+{
+  "acknowledged_at": "2026-12-10T09:59:19.053280Z",
+  "batch_id": "b1e74113c38be17d40a4",
+  "last_sequence": 1,
+  "schema": "janus.beetle.inbox_ack.v1",
+  "scientific_authority_delta": 0,
+  "sha256": "b8d2fd5d7c2718ded6b046165ca0a829f71db26ad038b1f93afb1cc1fd42ef9a",
+  "status": "INBOX_DURABLE_UNVERIFIED__NOT_RUNTIME_CONSUMPTION",
+  "target_repository": "Hawkar-usls/Simptomat"
+}
