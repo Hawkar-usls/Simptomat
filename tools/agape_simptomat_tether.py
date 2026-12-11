@@ -1,7 +1,7 @@
 """Direct AGAPE–Simptomat read-only TETHER. Shared versioned public source bundle.
 No execution of downloaded payloads, personal/clinical data, provider calls or writes to peer.
 """
-import base64,hashlib,json,os,re,urllib.request
+import base64,hashlib,json,os,re,time,urllib.request
 from pathlib import Path
 PAIR={"Hawkar-usls/Janus-AGAPE","Hawkar-usls/Simptomat"}
 OUT=Path("tether-pair-evidence")
@@ -31,6 +31,9 @@ OEI_COMMIT = "16850b3dc70e4fccbe3423edf81973b3bdc1c6eb"
 OEI_BLOB = "6a6dbb582bf7190893e506724e56cb8a8c6da1b0"
 OEI_SEAL = "a17daba1c59753405e69ded23b3476980ba16b1327b82179d8889bad88d4ce3a"
 OEI_PATH = "demiurge/conductor/state/RUBICON_ORGANIC_FAILURE_R13C.json"
+# Independently read AGAPE run 48616434502 job 149402500856; exact historical manifest only.
+DONOR_MANIFEST = "4625cee9aaa1c23a86ac664bdaae2a650dc9090bfea25fe76feffda17d5d976c"
+DONOR_PAYLOAD = "f029e8d6d57b53154482b11e3dde6b082884fbf6f1df2fbc7f3770b6a80b9c72"
 
 
 def immunity_prior(repo):
@@ -64,7 +67,8 @@ def immunity_prior(repo):
                 and r["autonomous_repair"] is False and r["independent_snap"] is False
                 and r["weight_training"] is False
                 and r["cause"] == "HISTORIC_UNAUTHENTICATED_GITHUB_API_RATE_LIMIT"
-                and r["mechanism"] == "SCOPED_AUTHENTICATED_READ_NO_REDIRECT_NO_RETRY"):
+                and r["mechanism"] == "SCOPED_AUTHENTICATED_READ_NO_REDIRECT_NO_RETRY"
+                and r["source_pair_payload_sha256"] == DONOR_PAYLOAD):
             raise ValueError("OEI_LESSON_SCOPE")
         donor = [x for x in r["rows"] if x["repository"] == "Hawkar-usls/Janus-AGAPE"]
         if len(donor) != 1 or donor[0]["before_run"] != 48568981462 or donor[0]["after_run"] != 48616434502 or donor[0]["before_conclusion"] != "failure" or donor[0]["after_conclusion"] != "success":
@@ -74,6 +78,8 @@ def immunity_prior(repo):
                        "donor_failure_run": donor[0]["before_run"],
                        "donor_success_run": donor[0]["after_run"],
                        "lesson": "SCOPED_AUTHENTICATED_READ_NO_REDIRECT_NO_RETRY",
+                       "donor_manifest_sha256": DONOR_MANIFEST,
+                       "donor_payload_sha256": DONOR_PAYLOAD,
                        "status": "SOURCE_READ_BEFORE_LOCAL_VERIFICATION",
                        "independent_snap": False})
     except (OSError, ValueError, KeyError, TypeError):
@@ -97,6 +103,40 @@ def immunity_receipt(prior, report):
                                        allow_nan=False).encode())
     return receipt
 
+
+def immunity_comparison(prior, report, prior_ns, native_ns, native_reads):
+    """Actual shared native task and incremental advisory check, never a fabricated A/B."""
+    start = time.monotonic_ns()
+    native_status = report["status"]
+    comparable = (prior["source_verified"] is True
+                  and native_status == "PAIR_REPLICA_VERIFIED"
+                  and report["manifest_sha256"] == prior.get("donor_manifest_sha256"))
+    if comparable:
+        matches = report["payload_sha256"] == prior["donor_payload_sha256"]
+        advisory = "EXACT_HISTORICAL_PAYLOAD_MATCH" if matches else "HOLD_HISTORICAL_PAYLOAD_MISMATCH"
+    else:
+        matches = None
+        advisory = "HOLD_UNSEEN_MANIFEST_OR_UNAVAILABLE"
+    comparison_ns = time.monotonic_ns() - start
+    row = {"schema": "janus.tether.immunity.r13.v1",
+           "run_id": os.getenv("GITHUB_RUN_ID"), "head": os.getenv("GITHUB_SHA"),
+           "manifest_sha256": report["manifest_sha256"],
+           "prior_receipt_sha256": report["eternal_immunity_r12"]["sha256"],
+           "baseline_native": {"status": native_status, "read_attempts": native_reads,
+                               "elapsed_ns": native_ns},
+           "advisory": {"status": advisory, "historical_payload_match": matches,
+                        "additional_source_read_attempts": 1 if report["repo"] == "Hawkar-usls/Simptomat" else 0,
+                        "source_read_elapsed_ns": prior_ns, "comparison_elapsed_ns": comparison_ns},
+           "same_native_execution": True, "native_route_changed": False,
+           "net_native_read_savings": 0 if native_status == "PAIR_REPLICA_VERIFIED" else None,
+           "novel_task_transfer_proven": False, "repeat_failure_reduction": None,
+           "prevention_proven": False, "independent_ego_snap": False, "nimb_ack": None,
+           "training_admission": False, "repair_authorized": False, "gs_delta": 0,
+           "status": "MEASURED_ADVISORY_OVERHEAD_NOT_CAUSAL"}
+    row["sha256"] = sha(json.dumps(row, sort_keys=True, separators=(",", ":"),
+                                    allow_nan=False).encode())
+    return row
+
 def main():
     OUT.mkdir(exist_ok=True);CACHE.mkdir(exist_ok=True)
     repo=os.environ["GITHUB_REPOSITORY"];assert repo in PAIR
@@ -104,8 +144,13 @@ def main():
     assert m["schema"]=="janus.tether.direct.shared_cache.v1" and set(m["members"])==PAIR
     assert all(x is False for x in m["authority"].values())
     peer=next(x for x in PAIR if x!=repo)
+    prior_start=time.monotonic_ns()
     prior=immunity_prior(repo)
+    prior_ns=time.monotonic_ns()-prior_start
+    native_start=time.monotonic_ns()
+    native_reads=0
     try:
+        native_reads+=1
         peerraw,peerblob=get(peer,LINK,"main")
         if raw!=peerraw:raise ValueError("PEER_GENERATION_MISMATCH")
         entries=[]
@@ -118,6 +163,7 @@ def main():
                 try:verify(p.read_bytes(),e["blob"]);restored=True
                 except ValueError:pass
             if not restored:
+                native_reads+=1
                 b,blob=get("Hawkar-usls/"+e["repo"],e["path"],e["ref"])
                 if blob!=e["blob"]:raise ValueError("PIN")
                 p.write_bytes(b)
@@ -129,8 +175,12 @@ def main():
         report={"status":"PAIR_REPLICA_VERIFIED","repo":repo,"peer":peer,"peer_link_blob":peerblob,"manifest_sha256":sha(raw),"payload_sha256":fingerprint,"entries":entries,"run_id":os.getenv("GITHUB_RUN_ID"),"external_actions":0,"GS_delta_awarded":0}
     except Exception as e:
         report={"status":"HOLD","repo":repo,"peer":peer,"reason":type(e).__name__,"manifest_sha256":sha(raw),"external_actions":0,"GS_delta_awarded":0}
+        native_ns=time.monotonic_ns()-native_start
         report["eternal_immunity_r12"]=immunity_receipt(prior,report)
+        report["eternal_immunity_r13"]=immunity_comparison(prior,report,prior_ns,native_ns,native_reads)
         (OUT/"result.json").write_text(json.dumps(report,indent=2));print(json.dumps(report),flush=True);raise
+    native_ns=time.monotonic_ns()-native_start
     report["eternal_immunity_r12"]=immunity_receipt(prior,report)
+    report["eternal_immunity_r13"]=immunity_comparison(prior,report,prior_ns,native_ns,native_reads)
     (OUT/"result.json").write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2),flush=True)
 if __name__=="__main__":main()
