@@ -257,6 +257,83 @@ def immunity_prediction_outcome(plan, selection, comparison):
         "training_admission": False, "gs_delta": 0,
         "status": "OBSERVED_OUTCOME_NO_CAUSAL_LABEL"})
 
+
+def immunity_pair_trial(plan, report, raw, manifest):
+    """One bounded, read-only paired diagnostic on the real verified cache.
+    Both arms rerun identical integrity checks; no cache writes or fault injection.
+    Endpoint timing is noisy; labels remain candidate-only until independent review.
+    """
+    if (report["repo"] != "Hawkar-usls/Simptomat"
+            or report["status"] != "PAIR_REPLICA_VERIFIED"
+            or plan["features"] is None or len(manifest["cache"]["entries"]) > 16
+            or report["manifest_sha256"] != DONOR_MANIFEST):
+        return prediction_seal({"schema":"janus.tether.immunity.r16.pair.v1",
+            "run_id":plan["run_id"],"plan_sha256":plan["sha256"],
+            "status":"HOLD_TASK_OUTSIDE_PAIR_SCOPE","candidate_label_ns":None,
+            "training_admission":False,"independent_ego_snap":False,"gs_delta":0})
+    order = ["native", "with_history"] if int(plan["run_id"]) % 2 else ["with_history", "native"]
+    frozen = prediction_seal({"schema":"janus.tether.immunity.r16.pair_plan.v1",
+        "run_id":plan["run_id"],"head":plan["head"],"pretask_sha256":plan["sha256"],
+        "manifest_sha256":sha(raw),"expected_native_payload_sha256":report["payload_sha256"],
+        "order":order,"scope":"KNOWN_HEALTHY_MANIFEST_ROUTINE_INTEGRITY_ONLY",
+        "metric":"native_elapsed_minus_with_history_elapsed_ns",
+        "max_remote_reads":3,"training_admission":False,"repair_authorized":False})
+    print("ETERNAL_IMMUNITY_R16_PAIR_PLAN",json.dumps(frozen,sort_keys=True),flush=True)
+    arms = {}
+    for mode in order:
+        start=time.monotonic_ns()
+        reads=0
+        optional=0
+        try:
+            history=immunity_prior(report["repo"],True) if mode=="with_history" else None
+            if history is not None:
+                optional=history["source_read_attempts"]
+                if history["source_verified"] is not True:
+                    raise ValueError("PAIR_HISTORY_UNKNOWN")
+            reads+=1
+            peerraw,peerblob=get(report["peer"],LINK,"main")
+            if raw!=peerraw or peerblob!=report["peer_link_blob"]:
+                raise ValueError("PAIR_PEER_DRIFT")
+            entries=[]
+            for e in manifest["cache"]["entries"]:
+                name=e["name"]
+                if not re.fullmatch(r"[a-z0-9-]+\.py",name):
+                    raise ValueError("PAIR_NAME")
+                p=CACHE/name
+                if p.is_symlink() or not p.is_file() or not 0<p.stat().st_size<=manifest["cache"]["max_bytes"]:
+                    raise ValueError("PAIR_FILE")
+                b=p.read_bytes()
+                verify(b,e["blob"])
+                entries.append({"name":name,"sha256":sha(b),"bytes":len(b)})
+            if (sum(e["bytes"] for e in entries)>manifest["cache"]["max_bytes"]
+                    or set(p.name for p in CACHE.iterdir())!={e["name"] for e in entries}):
+                raise ValueError("PAIR_LAYOUT")
+            fingerprint=sha(json.dumps(entries,sort_keys=True,separators=(",",":")).encode())
+            if fingerprint!=report["payload_sha256"] or (history is not None and
+                    (history["donor_manifest_sha256"]!=sha(raw) or history["donor_payload_sha256"]!=fingerprint)):
+                raise ValueError("PAIR_OUTPUT_MISMATCH")
+            arm={"status":"VERIFIED","payload_sha256":fingerprint,"peer_blob":peerblob,
+                 "history_verified":history is not None}
+        except (OSError,ValueError,KeyError,TypeError) as e:
+            arm={"status":"HOLD","reason":type(e).__name__}
+        arm.update(elapsed_ns=time.monotonic_ns()-start,native_read_attempts=reads,
+                   optional_read_attempts=optional)
+        arms[mode]=arm
+    a,b=arms["native"],arms["with_history"]
+    comparable=(a["status"]==b["status"]=="VERIFIED" and
+                a["payload_sha256"]==b["payload_sha256"] and a["peer_blob"]==b["peer_blob"])
+    return prediction_seal({"schema":"janus.tether.immunity.r16.pair.v1",
+        "run_id":plan["run_id"],"head":plan["head"],"plan_sha256":plan["sha256"],
+        "frozen_pair_plan":frozen,"arms":arms,"output_parity":comparable,
+        "candidate_label_ns":a["elapsed_ns"]-b["elapsed_ns"] if comparable else None,
+        "candidate_native_read_delta":a["native_read_attempts"]-b["native_read_attempts"] if comparable else None,
+        "candidate_total_read_delta":a["native_read_attempts"]+a["optional_read_attempts"]-b["native_read_attempts"]-b["optional_read_attempts"] if comparable else None,
+        "scope":"LOCAL_PAIRED_COST_ON_KNOWN_ROUTINE_TASK_NOT_PREVENTION",
+        "independent_ego_snap":False,"nimb_ack":None,"training_admission":False,
+        "eligible_training_rows":0,"novel_task_transfer_proven":False,
+        "prevention_proven":False,"repair_authorized":False,"gs_delta":0,
+        "status":"LOCAL_PAIRED_COST_CANDIDATE" if comparable else "HOLD_PAIR_INCOMPLETE"})
+
 def main():
     OUT.mkdir(exist_ok=True);CACHE.mkdir(exist_ok=True)
     repo=os.environ["GITHUB_REPOSITORY"];assert repo in PAIR
@@ -309,5 +386,6 @@ def main():
     report["eternal_immunity_r13"]=immunity_comparison(prior,report,prior_ns,native_ns,native_reads)
     report["eternal_immunity_r15_plan"]=prediction_plan
     report["eternal_immunity_r15_outcome"]=immunity_prediction_outcome(prediction_plan,selection,report["eternal_immunity_r13"])
+    report["eternal_immunity_r16_pair"]=immunity_pair_trial(prediction_plan,report,raw,m)
     (OUT/"result.json").write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2),flush=True)
 if __name__=="__main__":main()
