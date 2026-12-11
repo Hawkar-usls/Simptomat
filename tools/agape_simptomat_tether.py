@@ -1,7 +1,7 @@
 """Direct AGAPE–Simptomat read-only TETHER. Shared versioned public source bundle.
 No execution of downloaded payloads, personal/clinical data, provider calls or writes to peer.
 """
-import base64,hashlib,json,os,re,time,urllib.request
+import base64,hashlib,json,os,re,time,urllib.request,urllib.error
 from pathlib import Path
 PAIR={"Hawkar-usls/Janus-AGAPE","Hawkar-usls/Simptomat"}
 OUT=Path("tether-pair-evidence")
@@ -36,14 +36,15 @@ DONOR_MANIFEST = "4625cee9aaa1c23a86ac664bdaae2a650dc9090bfea25fe76feffda17d5d97
 DONOR_PAYLOAD = "f029e8d6d57b53154482b11e3dde6b082884fbf6f1df2fbc7f3770b6a80b9c72"
 
 
-def immunity_prior(repo):
+def immunity_prior(repo, acquire=False):
     result = {"schema": "janus.tether.immunity.r12.v1",
               "source_repository": "Hawkar-usls/Janus-Demiurge",
               "source_commit": OEI_COMMIT, "source_blob": OEI_BLOB,
-              "recipient": repo, "source_verified": False,
+              "recipient": repo, "source_verified": False, "source_read_attempts": 0,
               "status": "HOLD_SOURCE_UNAVAILABLE", "prevention_proven": False,
               "training_admission": False, "repair_authorized": False, "gs_delta": 0}
-    if repo != "Hawkar-usls/Simptomat":
+    if repo != "Hawkar-usls/Simptomat" or not acquire:
+        result["status"] = "NOT_REQUESTED_SELECTIVE_POLICY"
         return result
     try:
         class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -51,6 +52,7 @@ def immunity_prior(repo):
                 return None
         url = "https://raw.githubusercontent.com/Hawkar-usls/Janus-Demiurge/" + OEI_COMMIT + "/" + OEI_PATH
         req = urllib.request.Request(url, headers={"User-Agent": "JANUS-OEI-evidence-reader"})
+        result["source_read_attempts"] = 1
         with urllib.request.build_opener(NoRedirect()).open(req, timeout=10) as response:
             raw = response.read(524289)
         if not 0 < len(raw) <= 524288:
@@ -80,7 +82,7 @@ def immunity_prior(repo):
                        "lesson": "SCOPED_AUTHENTICATED_READ_NO_REDIRECT_NO_RETRY",
                        "donor_manifest_sha256": DONOR_MANIFEST,
                        "donor_payload_sha256": DONOR_PAYLOAD,
-                       "status": "SOURCE_READ_BEFORE_LOCAL_VERIFICATION",
+                       "status": "SOURCE_READ_AFTER_NATIVE_FAILURE_FOR_DIAGNOSIS",
                        "independent_snap": False})
     except (OSError, ValueError, KeyError, TypeError):
         pass
@@ -125,17 +127,67 @@ def immunity_comparison(prior, report, prior_ns, native_ns, native_reads):
            "baseline_native": {"status": native_status, "read_attempts": native_reads,
                                "elapsed_ns": native_ns},
            "advisory": {"status": advisory, "historical_payload_match": matches,
-                        "additional_source_read_attempts": 1 if report["repo"] == "Hawkar-usls/Simptomat" else 0,
-                        "source_read_elapsed_ns": prior_ns, "comparison_elapsed_ns": comparison_ns},
+                        "additional_source_read_attempts": prior["source_read_attempts"],
+                        "policy_and_source_read_elapsed_ns": prior_ns, "comparison_elapsed_ns": comparison_ns},
            "same_native_execution": True, "native_route_changed": False,
            "net_native_read_savings": 0 if native_status == "PAIR_REPLICA_VERIFIED" else None,
            "novel_task_transfer_proven": False, "repeat_failure_reduction": None,
            "prevention_proven": False, "independent_ego_snap": False, "nimb_ack": None,
            "training_admission": False, "repair_authorized": False, "gs_delta": 0,
-           "status": "MEASURED_ADVISORY_OVERHEAD_NOT_CAUSAL"}
+           "status": "MEASURED_ADVISORY_OVERHEAD_NOT_CAUSAL" if prior["source_read_attempts"] else "SELECTIVE_NO_ADVISORY_READ"}
     row["sha256"] = sha(json.dumps(row, sort_keys=True, separators=(",", ":"),
                                     allow_nan=False).encode())
     return row
+
+
+# R1.3 actual negative result, frozen before R1.4 execution. No extra fetch
+# merely to retrieve this cost: the exact Meta Registry record is pinned here.
+R13_REGISTRY_COMMIT = "183570b7d7cf7c123f350b1c2f6c549b5dc7cc80"
+R13_RECEIPT = "a6e49ae63a9d07bb3776965709382266b04f1c5f3e8e73747640f5b231779334"
+R13_ADDITIONAL_NS = 350928042
+
+
+def selective_immunity(report, failure=None):
+    """Choose only optional evidence reads; never change the mandatory verifier."""
+    start = time.monotonic_ns()
+    repo = report["repo"]
+    same_manifest = report["manifest_sha256"] == DONOR_MANIFEST
+    rate_limit_observed = (isinstance(failure, urllib.error.HTTPError)
+                           and (failure.code == 429 or
+                                (failure.code == 403 and failure.headers is not None
+                                 and failure.headers.get("X-RateLimit-Remaining") == "0")))
+    if repo != "Hawkar-usls/Simptomat":
+        decision = "ABSTAIN_RECIPIENT_OUT_OF_SCOPE"
+    elif not same_manifest:
+        decision = "ABSTAIN_UNSEEN_MANIFEST"
+    elif report["status"] == "PAIR_REPLICA_VERIFIED":
+        decision = "SKIP_REDUNDANT_HISTORY_AFTER_NATIVE_SUCCESS"
+    elif rate_limit_observed:
+        decision = "READ_ONE_PINNED_LESSON_FOR_DIAGNOSIS_ONLY"
+    else:
+        decision = "ABSTAIN_CAUSE_UNMATCHED"
+    prior = immunity_prior(repo, decision == "READ_ONE_PINNED_LESSON_FOR_DIAGNOSIS_ONLY")
+    elapsed = time.monotonic_ns() - start
+    # No retry, new authority, inferred prevention or changed native outcome.
+    receipt = {"schema": "janus.tether.immunity.r14.v1",
+               "run_id": os.getenv("GITHUB_RUN_ID"), "head": os.getenv("GITHUB_SHA"),
+               "manifest_sha256": report["manifest_sha256"], "decision": decision,
+               "same_historical_manifest": same_manifest, "native_status": report["status"],
+               "rate_limit_observed": rate_limit_observed,
+               "prior_registry_commit": R13_REGISTRY_COMMIT,
+               "prior_measurement_sha256": R13_RECEIPT,
+               "historical_optional_overhead_ns": R13_ADDITIONAL_NS,
+               "optional_source_read_attempts": prior["source_read_attempts"],
+               "policy_and_optional_read_elapsed_ns": elapsed,
+               "optional_read_avoided_vs_always_read": int(repo == "Hawkar-usls/Simptomat" and prior["source_read_attempts"] == 0),
+               "native_verification_changed": False, "native_outcome_changed": False,
+               "learned_policy": False, "forecast_calibrated": False,
+               "novel_task_transfer_proven": False, "prevention_proven": False,
+               "independent_ego_snap": False, "nimb_ack": None,
+               "training_admission": False, "repair_authorized": False, "gs_delta": 0}
+    receipt["sha256"] = sha(json.dumps(receipt, sort_keys=True, separators=(",", ":"),
+                                        allow_nan=False).encode())
+    return prior, elapsed, receipt
 
 def main():
     OUT.mkdir(exist_ok=True);CACHE.mkdir(exist_ok=True)
@@ -144,9 +196,6 @@ def main():
     assert m["schema"]=="janus.tether.direct.shared_cache.v1" and set(m["members"])==PAIR
     assert all(x is False for x in m["authority"].values())
     peer=next(x for x in PAIR if x!=repo)
-    prior_start=time.monotonic_ns()
-    prior=immunity_prior(repo)
-    prior_ns=time.monotonic_ns()-prior_start
     native_start=time.monotonic_ns()
     native_reads=0
     try:
@@ -176,10 +225,14 @@ def main():
     except Exception as e:
         report={"status":"HOLD","repo":repo,"peer":peer,"reason":type(e).__name__,"manifest_sha256":sha(raw),"external_actions":0,"GS_delta_awarded":0}
         native_ns=time.monotonic_ns()-native_start
+        prior,prior_ns,selection=selective_immunity(report,e)
+        report["eternal_immunity_r14"]=selection
         report["eternal_immunity_r12"]=immunity_receipt(prior,report)
         report["eternal_immunity_r13"]=immunity_comparison(prior,report,prior_ns,native_ns,native_reads)
         (OUT/"result.json").write_text(json.dumps(report,indent=2));print(json.dumps(report),flush=True);raise
     native_ns=time.monotonic_ns()-native_start
+    prior,prior_ns,selection=selective_immunity(report)
+    report["eternal_immunity_r14"]=selection
     report["eternal_immunity_r12"]=immunity_receipt(prior,report)
     report["eternal_immunity_r13"]=immunity_comparison(prior,report,prior_ns,native_ns,native_reads)
     (OUT/"result.json").write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2),flush=True)
