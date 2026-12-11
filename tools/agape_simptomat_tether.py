@@ -189,6 +189,74 @@ def selective_immunity(report, failure=None):
                                         allow_nan=False).encode())
     return prior, elapsed, receipt
 
+
+# R1.5: prospectively record features before the native verification or
+# optional acquisition. Historical overhead is a single observation, not a
+# neural forecast. Do not label skipped acquisition as zero causal utility.
+R14_REGISTRY_COMMIT = "777a5521677ce41db748b31b9d2fe19c89912e90"
+R14_RECEIPT = "7326150b5296c3282ebb961b72f76873453cfe84962730f85b03cd6326bcd0be"
+
+
+def prediction_seal(row):
+    return dict(row, sha256=sha(json.dumps(row, sort_keys=True,
+               separators=(",", ":"), allow_nan=False).encode()))
+
+
+def immunity_prediction_plan(repo, raw, manifest):
+    entries = manifest["cache"]["entries"]
+    if not isinstance(entries, list) or not 0 < len(entries) <= 64:
+        return prediction_seal({"schema": "janus.tether.immunity.r15.plan.v1",
+                "run_id": os.getenv("GITHUB_RUN_ID"), "head": os.getenv("GITHUB_SHA"),
+                "manifest_sha256": sha(raw), "status": "HOLD_FEATURE_BOUND",
+                "features": None, "predicted_net_utility_ns": None,
+                "predicted_prevention_probability": None, "neural_prediction": False,
+                "training_admission": False})
+    same = sha(raw) == DONOR_MANIFEST
+    # Local metadata only, no new reads, no outcome or future labels.
+    count = 0
+    for entry in entries:
+        name = entry["name"]
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9-]+\.py", name):
+            continue
+        p = CACHE / name
+        count += int(not p.is_symlink() and p.is_file())
+    return prediction_seal({
+        "schema": "janus.tether.immunity.r15.plan.v1",
+        "run_id": os.getenv("GITHUB_RUN_ID"), "head": os.getenv("GITHUB_SHA"),
+        "manifest_sha256": sha(raw), "recipient": repo,
+        "features": {"same_historical_manifest": same, "manifest_entry_count": len(entries),
+                     "local_files_present_count": count, "local_presence_not_integrity": True},
+        "source_r13_receipt": R13_RECEIPT, "source_r14_receipt": R14_RECEIPT,
+        "source_r14_registry_commit": R14_REGISTRY_COMMIT,
+        "conditional_cost_reference_ns": R13_ADDITIONAL_NS if same and repo == "Hawkar-usls/Simptomat" else None,
+        "cost_reference_scope": "ONE_HISTORICAL_READ_NOT_CALIBRATED",
+        "predicted_net_utility_ns": None, "predicted_prevention_probability": None,
+        "neural_prediction": False, "status": "HOLD_NO_ADMITTED_CAUSAL_UTILITY_LABELS",
+        "training_admission": False, "repair_authorized": False, "gs_delta": 0})
+
+
+def immunity_prediction_outcome(plan, selection, comparison):
+    body = {k: v for k, v in plan.items() if k != "sha256"}
+    if (prediction_seal(body) != plan
+            or plan["run_id"] != selection["run_id"]
+            or plan["run_id"] != comparison["run_id"]
+            or plan["head"] != selection["head"] or plan["head"] != comparison["head"]
+            or plan["manifest_sha256"] != selection["manifest_sha256"]
+            or plan["manifest_sha256"] != comparison["manifest_sha256"]):
+        raise ValueError("IMMUNITY_PLAN_BINDING")
+    return prediction_seal({
+        "schema": "janus.tether.immunity.r15.outcome.v1",
+        "plan_sha256": plan["sha256"], "run_id": plan["run_id"], "head": plan["head"],
+        "selection_sha256": selection["sha256"], "comparison_sha256": comparison["sha256"],
+        "observed_native_status": selection["native_status"],
+        "observed_optional_read_attempts": selection["optional_source_read_attempts"],
+        "observed_policy_and_optional_read_ns": selection["policy_and_optional_read_elapsed_ns"],
+        "causal_utility_label_ns": None, "counterfactual_observed": False,
+        "novel_task_transfer_proven": False, "prediction_scored": False,
+        "eligible_training_rows": 0, "independent_ego_snap": False, "nimb_ack": None,
+        "training_admission": False, "gs_delta": 0,
+        "status": "OBSERVED_OUTCOME_NO_CAUSAL_LABEL"})
+
 def main():
     OUT.mkdir(exist_ok=True);CACHE.mkdir(exist_ok=True)
     repo=os.environ["GITHUB_REPOSITORY"];assert repo in PAIR
@@ -196,6 +264,8 @@ def main():
     assert m["schema"]=="janus.tether.direct.shared_cache.v1" and set(m["members"])==PAIR
     assert all(x is False for x in m["authority"].values())
     peer=next(x for x in PAIR if x!=repo)
+    prediction_plan=immunity_prediction_plan(repo,raw,m)
+    print("ETERNAL_IMMUNITY_R15_PRETASK",json.dumps(prediction_plan,sort_keys=True),flush=True)
     native_start=time.monotonic_ns()
     native_reads=0
     try:
@@ -229,11 +299,15 @@ def main():
         report["eternal_immunity_r14"]=selection
         report["eternal_immunity_r12"]=immunity_receipt(prior,report)
         report["eternal_immunity_r13"]=immunity_comparison(prior,report,prior_ns,native_ns,native_reads)
+        report["eternal_immunity_r15_plan"]=prediction_plan
+        report["eternal_immunity_r15_outcome"]=immunity_prediction_outcome(prediction_plan,selection,report["eternal_immunity_r13"])
         (OUT/"result.json").write_text(json.dumps(report,indent=2));print(json.dumps(report),flush=True);raise
     native_ns=time.monotonic_ns()-native_start
     prior,prior_ns,selection=selective_immunity(report)
     report["eternal_immunity_r14"]=selection
     report["eternal_immunity_r12"]=immunity_receipt(prior,report)
     report["eternal_immunity_r13"]=immunity_comparison(prior,report,prior_ns,native_ns,native_reads)
+    report["eternal_immunity_r15_plan"]=prediction_plan
+    report["eternal_immunity_r15_outcome"]=immunity_prediction_outcome(prediction_plan,selection,report["eternal_immunity_r13"])
     (OUT/"result.json").write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2),flush=True)
 if __name__=="__main__":main()
