@@ -10,7 +10,11 @@ def main():
     # Confirm same version of manifest in the actual peer main branch.
     import base64,urllib.request
     url=f"https://api.github.com/repos/{peer}/contents/.janus/AGAPE_SIMPTOMAT_WEIGHT_PAIR.json?ref=main"
+    assert peer in ("Hawkar-usls/Simptomat","Hawkar-usls/Janus-AGAPE"),"PEER_REPOSITORY_SCOPE"
     req=urllib.request.Request(url,headers={"User-Agent":"JANUS-TETHER-weight-v1","Accept":"application/vnd.github+json"})
+    # Existing read-only Actions token; never propagate it on redirects.
+    if os.environ.get("GH_TOKEN"):
+        req.add_unredirected_header("Authorization","Bearer "+os.environ["GH_TOKEN"])
     j=json.load(urllib.request.urlopen(req,timeout=30))
     assert base64.b64decode(j["content"])==raw,"PEER_GENERATION_MISMATCH"
     root=P(".tether-weight-cache");root.mkdir(exist_ok=True)
