@@ -1,10 +1,10 @@
 {
-  "acknowledged_at": "2026-12-10T09:59:19.053280Z",
-  "batch_id": "b1e74113c38be17d40a4",
-  "last_sequence": 1,
+  "acknowledged_at": "2026-12-26T10:38:25.336319Z",
+  "batch_id": "107f16f6e323197a9a25",
+  "last_sequence": 2,
   "schema": "janus.beetle.inbox_ack.v1",
   "scientific_authority_delta": 0,
-  "sha256": "b8d2fd5d7c2718ded6b046165ca0a829f71db26ad038b1f93afb1cc1fd42ef9a",
+  "sha256": "a60567bd4d0553b35a7a984696b790ab5c842cc1336185ddbcdda2a27b87a271",
   "status": "INBOX_DURABLE_UNVERIFIED__NOT_RUNTIME_CONSUMPTION",
   "target_repository": "Hawkar-usls/Simptomat"
 }
